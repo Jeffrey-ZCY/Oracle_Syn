@@ -1,0 +1,5 @@
+cd E:\research\ISCAS\Oracle_Syn\build
+Remove-Item * -Recurse -Force  # 清空 build 文件夹
+cmake ..
+cmake --build .
+./test_easy.exe
