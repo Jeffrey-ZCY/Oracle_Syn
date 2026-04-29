@@ -43,9 +43,59 @@ class OracleSynthesizer:
             for q in anti_ctrls: qc.x(q)
         return qc
 
-    def evaluate_metrics(self, custom_circuit, optimization_level=3, use_lookup_table=True):
+    def verify_circuit(self, custom_circuit, truth_table_data):
         """
-        指标解耦：理论查表拿 T 和 CX，物理编译拿 Depth
+        验证生成的电路逻辑是否与真值表一致。
+        truth_table_data: 扁平化的真值表向量 (例如 np.array([0,1,0,0...]))
+        """
+        n = self.n
+        # 遍历所有可能的输入组合 (2^n)
+        for k in range(2**n):
+            # 将索引转换为二进制字符串
+            input_bin = format(k & ((1 << n) - 1), f'0{n}b')
+            
+            # 初始化状态字典
+            # 输入比特: 0 到 n-1
+            current_state = {n - 1 - q: int(input_bin[q]) for q in range(n)}
+            # 辅助比特 (Ancilla) 初始化为 1
+            current_state[n] = 1 
+            # 目标比特 (Target) 初始化为 0
+            current_state[n + 1] = 0 
+            
+            # 备份初始状态，用于检查输入比特是否被改动（Oracle 不应改动输入比特）
+            initial_input_state = copy.copy(current_state)
+            
+            # 模拟执行电路中的每一个门
+            for gate in custom_circuit.data:
+                # 检查控制条件
+                is_triggered = True
+                for ctrl_q, val in gate.q_c.items():
+                    if current_state.get(ctrl_q) != val:
+                        is_triggered = False
+                        break
+                
+                # 如果满足控制条件，翻转目标比特
+                if is_triggered:
+                    current_state[gate.q_t] = 1 - current_state[gate.q_t]
+            
+            # 验证 1: 检查输入比特和辅助比特是否被还原 (保证无副作用)
+            for q in range(n + 1):
+                if current_state[q] != initial_input_state[q]:
+                    print(f"验证失败: 输入/辅助比特在输入 {input_bin} 时被改动")
+                    return False
+            
+            # 验证 2: 检查目标比特是否匹配真值表数据
+            if current_state[n + 1] != truth_table_data[k]:
+                print(f"验证失败: 输入 {input_bin} 的输出不匹配。预期 {truth_table_data[k]}, 实际 {current_state[n+1]}")
+                return False
+                
+        print("验证成功: 电路逻辑与真值表完全一致！")
+        return True
+    
+
+    def evaluate_metrics(self, custom_circuit, optimization_level=3, use_lookup_table=True, truth_table_data=None):
+        """
+        理论查表拿 T 和 CX，物理编译拿 Depth
         """
         t_start = time.perf_counter()
         qc = self.to_qiskit_circuit(custom_circuit)
@@ -67,6 +117,9 @@ class OracleSynthesizer:
             from qiskit_comparator import evaluate_circuit
             t_count, cx_count, _ = evaluate_circuit(qc, optimization_level, use_lookup_table=False)
 
+        if truth_table_data is not None:
+            is_valid = self.verify_circuit(custom_circuit, truth_table_data)
+
         # 统一使用 Qiskit 测深度
         depth_basis = ['cx', 'u', 'p', 'h', 's', 'sdg', 't', 'tdg', 'x', 'y', 'z']
         transpiled_qc = transpile(qc, basis_gates=depth_basis, optimization_level=optimization_level)
@@ -74,11 +127,13 @@ class OracleSynthesizer:
         
         transpile_time = time.perf_counter() - t_start
         
+        
         return {
             't_count': t_count,
             'cx_count': cx_count,
             'depth': depth,
-            'transpile_time': transpile_time
+            'transpile_time': transpile_time,
+            'is_valid': is_valid if truth_table_data is not None else None
         }
     
 
@@ -197,7 +252,7 @@ def oracle_syn2(tdd, n=0, cond={}, data_q=-1, qa_used=False, n_r=0):
         return cir
     
     # 混合策略：低层级切换至 syn1
-    # 逻辑取自：run_data_v4.ipynb (Cell 2) - 注意这里增加了 n>3 的判断
+    # 逻辑取自：run_data_v4.ipynb (Cell 2) 
     if tdd.node.key < n / 2 and n > 3:
         cir_t = oracle_syn1(tdd, data_q)
         cir_t = get_controlled_circuit2(cir_t, {qa: 1}, 1, True)

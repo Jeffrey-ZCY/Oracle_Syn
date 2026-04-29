@@ -30,7 +30,7 @@ int main(int argc, char* argv[]) {
     auto start_time = high_resolution_clock::now();
 
     // 执行启发式最优 ESOP 综合
-    auto esop_expr = easy::esop::esop_from_pprm(tt); 
+    auto esop_expr = easy::esop::esop_from_optimum_pkrm(tt); 
 
     // === 结束计时 ===
     auto end_time = high_resolution_clock::now();

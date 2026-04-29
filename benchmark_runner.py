@@ -23,7 +23,7 @@ def get_all_variable_orders(num_input):
         orders.append([f'x{i}' for i in order])
     return orders
 
-def run_benchmark(n_vars, input_dir='data', output_dir='experiments', optimize_order=False):
+def run_benchmark(n_vars, input_dir='data', output_dir='experiments', optimize_order=False, limit_n=None):
     input_num = n_vars
     file_path = os.path.join(input_dir, f'exorcism_rand_tcost_{input_num}.txt')
     
@@ -50,11 +50,20 @@ def run_benchmark(n_vars, input_dir='data', output_dir='experiments', optimize_o
                 benchmark_data[int(k)] = {'t': int(v)}
     
     space_size = 2**(2**input_num)
-    max_cases = min(space_size, 80000)
-    test_items = list(benchmark_data.items())[:max_cases]
+    max_cases = min(space_size, 20000)
+
+    if limit_n is not None:
+            # 如果指定了前 n 个，那就按指定数量截取（防超限保护）
+            actual_limit = min(limit_n, len(benchmark_data))
+            test_items = list(benchmark_data.items())[:actual_limit]
+    else:
+        # 否则按默认的全局限制来
+        test_items = list(benchmark_data.items())[:max_cases]
+        
     total = len(test_items)
     
     if total == 0: return
+
 
     our_results = []
     all_orders = get_all_variable_orders(input_num)
@@ -64,7 +73,7 @@ def run_benchmark(n_vars, input_dir='data', output_dir='experiments', optimize_o
     t_start = time.perf_counter()
     
     mode_str = "【查表模式】" if USE_LOOKUP_TABLE else "【Qiskit编译模式】"
-    print(f"\n🚀 开始四个方案的全指标评测 (n={input_num}) {mode_str} | 样本量: {total}")
+    print(f"\n 开始四个方案的全指标评测 (n={input_num}) {mode_str} | 样本量: {total} | 测试数据量：{limit_n if limit_n is not None else '全量'}")
 
     for i, (tt_int, pre_calculated_vals) in enumerate(test_items):
         # 1. LimTDD
@@ -74,11 +83,11 @@ def run_benchmark(n_vars, input_dir='data', output_dir='experiments', optimize_o
         
         for order in test_orders:
             t_syn_start = time.perf_counter()
-            tdd, _ = get_TDD_from_truth_table(input_num, tt_int, order, add_neg=True)
+            tdd, data_vec = get_TDD_from_truth_table(input_num, tt_int, order, add_neg=True)
             circ = synthesizer.synthesize(tdd)
             syn_time = time.perf_counter() - t_syn_start
             
-            metrics = synthesizer.evaluate_metrics(circ, optimization_level=3, use_lookup_table=USE_LOOKUP_TABLE)
+            metrics = synthesizer.evaluate_metrics(circ, optimization_level=3, use_lookup_table=USE_LOOKUP_TABLE, truth_table_data=None)
             if metrics['t_count'] < min_tcost:
                 min_tcost = metrics['t_count']
                 best_case_metrics = metrics
@@ -130,5 +139,5 @@ def run_benchmark(n_vars, input_dir='data', output_dir='experiments', optimize_o
     print(f"✅ n={input_num} 评测完毕！数据已保存至: {out_path}\n")
 
 if __name__ == "__main__":
-    for n in range(2, 4):
-        run_benchmark(n_vars=n, input_dir='data', output_dir='experiments', optimize_order=False)
+    for n in range(8, 12):
+        run_benchmark(n_vars=n, input_dir='data', output_dir='experiments', optimize_order=False,limit_n=None)

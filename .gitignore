@@ -1,0 +1,16 @@
+# 忽略编译文件夹
+build/
+
+# 忽略所有 .txt 文件
+*.txt
+
+# 忽略所有 .png 文件
+*.png
+
+# 如果你想保留某个特定的 txt（比如 README.txt），可以加感叹号排除：
+# !README.txt
+
+# 建议同时忽略 Python 的缓存和虚拟环境
+__pycache__/
+.venv/
+.ipynb_checkpoints/
