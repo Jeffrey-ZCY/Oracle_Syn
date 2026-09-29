@@ -1,103 +1,146 @@
-# DDoracle: 基于决策图的量子 Oracle 高效综合框架
+# LimTDD Oracle Synthesis
 
-DDoracle 是一个专为量子 Oracle 电路综合与性能评测设计的科研框架。本项目利用张量/决策图（Tensor/Decision Diagrams, TDD）技术，实现了将任意 $n$ 变量布尔函数（真值表）向优化量子电路的高效转换。
+**基于 LimTDD 的量子 Oracle 综合与实验比较。**
 
-在容错量子计算（FTQC）背景下，T 门和 CX 门的资源开销极高。DDoracle 旨在通过图优化技术，在保证逻辑正确性的前提下，最小化电路的 T-count、CX-count 及物理深度。
+[实验结果](oracle_synthesis.pdf) · [运行实验](#运行实验) · [结果图片](#汇总结果和图片) · [代码](code/) · [数据](data/)
 
-## 1. 核心特性
+量子 Oracle 将经典布尔函数嵌入可逆电路，使函数可以在量子叠加态上被调用。对于布尔函数 $f$，常见的 bit-flip Oracle 实现为：
 
-* **双引擎综合策略**：
-    * **Syn1 (No-Ancilla)**：不使用辅助比特的标准递归综合逻辑，通过完全控制条件实现 Oracle。
-    * **Syn2 (Single-Ancilla)**：利用单个辅助比特作为工作寄存器（Algorithm 1），通过控制开关复用逻辑分支，显著降低复杂函数的门开销。
-* **变量顺序寻优 (Variable Reordering)**：
-    * 支持 $O(n!)$ 复杂度的全排列搜索，用于寻找能使 TDD 结构最简的变量进入顺序。
-    * 针对 $n \le 5$ 的函数可提供极其逼近理论最优的下界。
-* **严谨的代价评估体系**：
-    * 解耦逻辑综合与物理编译过程。
-    * 核心指标通过内置的查表法（Lookup Table）计算，确保 T 门和 CX 门的统计符合学术界极限优化标准，避免底层编译器随机噪声的干扰。
-* **多维度自动化评测**：一键横向对比 LIMTDD 方案与 ESOP、MQT 及 Qiskit 在基准测试集上的表现。
+$$
+U_f\lvert x\rangle\lvert y\rangle = \lvert x\rangle\lvert y\oplus f(x)\rangle.
+$$
 
-## 2. 项目结构
+本项目研究如何利用 **Local Invertible Map Tensor Decision Diagram（LimTDD）** 中的结构信息生成这类电路。程序从真值表构建 LimTDD，通过递归处理和单辅助位的分支控制完成综合，并与 ESOP、MQT 和 Qiskit 的实现比较。
+
+仓库包含实验代码、输入真值表、逐例结果和绘图文件。主要比较 T 门数和 CX 门数，同时记录线路深度与综合耗时。实验结果汇总在 [oracle_synthesis.pdf](oracle_synthesis.pdf)。
+
+| 方法 | 实现方式 |
+|---|---|
+| LimTDD | 基于决策图的 Oracle 综合，可枚举变量顺序以选择较小的 T-count |
+| ESOP | 通过 easy C++ 库生成 ESOP 表达式并计算门代价 |
+| MQT | 将 ANF 表达式转换为 SyReC 程序，调用 MQT SyReC 综合 |
+| Qiskit | 使用布尔表达式和 `BitFlipOracleGate` 构建 Oracle |
+
+主入口支持多个变量规模、单进程或多进程运行，以及中断后续跑。
+
+## 项目结构
 
 ```text
-DDoracle/
-├── benchmark_runner.py          # 评测流水线入口，支持自动遍历真值表并生成 CSV 报告
-├── oracle_synthesis_engine.py   # 核心综合引擎，包含 TDD 构建、Syn1/Syn2 算法及计价逻辑
-├── qiskit_comparator.py         # Qiskit 综合基准适配器
-├── mqt_comparator.py            # MQT (Munich Quantum Toolkit) 基准测试适配器
-├── esop_comparator.py           # ESOP 基准测试适配器（连接底层 C++ 引擎）
-├── esop.cpp                     # ESOP 逻辑最小化底层 C++ 实现
-├── generate_data.py             # 数据集生成脚本，用于生成真值表及 Baseline 理论最优开销
-├── data/                        # 存储生成的标准测试集（如 exorcism_rand_tcost_n.txt）
-└── experiments/                 # 自动保存 benchmark_n*.csv 实验结果
+Oracle_Syn/
+├── oracle_synthesis.pdf        # 实验结果表
+├── readme.md
+├── code/                       # Python 和 C++ 源码
+│   ├── benchmark_runner.py     # 主实验入口，支持单进程和多进程
+│   ├── oracle_synthesis_engine.py
+│   ├── TDD/                    # LimTDD 底层实现
+│   ├── esop.cpp
+│   ├── CMakeLists.txt
+│   ├── esop_comparator.py
+│   ├── mqt_comparator.py
+│   ├── qiskit_comparator.py
+│   ├── generate_data.py        # 真值表生成
+│   ├── sample.py               # 抽样
+│   ├── cal.py                  # 汇总结果
+│   ├── draw.py                 # 绘图
+│   └── notebooks/              # 实验 notebook
+├── easy/                       # ESOP 使用的 C++ 库，已包含依赖
+├── build/                      # C++ 编译输出
+├── data/                       # 输入真值表，n=2…14
+├── experiments/                # 每个函数的实验结果
+├── sampled_data/               # 抽取后用于统计的数据
+├── results/                    # 汇总表
+├── Fig/                        # 实验结果图片
+└── others/                     # 补充说明材料
 ```
 
+主要流程是：读取 `data/` 中的真值表，分别调用四种综合方法，将结果写入 `experiments/`，再用 `cal.py` 和 `draw.py` 汇总、绘图。
 
+## 运行环境与编译
 
-## 3. 环境准备
+需要 Python 3.11 或更新版本、CMake 和支持 C++17 的编译器。以下命令从项目根目录执行。
 
-本项目需要 Python 3.8+ 环境，建议使用虚拟环境（如 Conda 或 venv）配置依赖。
+下载项目并安装 Python 依赖：
 
-### 3.1 安装 Python 依赖
-
-Bash
-
-```
-pip install numpy pandas qiskit mqt.qmap mqt.core
-```
-
-### 3.2 配置 C++ 编译环境
-
-ESOP 逻辑最小化模块需要调用底层的 C++ 代码。请确保您的系统已安装 GCC 或 Clang 编译器：
-
-- **Linux (Ubuntu)**: `sudo apt install build-essential`
-- **Windows**: 推荐安装 MinGW-w64 或 Visual Studio C++ 桌面开发工具。
-- **macOS**: 运行 `xcode-select --install`
-
-若框架未提供自动化构建脚本，请在使用前手动编译 `esop.cpp`：
-
-Bash
-
-```
-g++ -O3 esop.cpp -o esop_engine
+```bash
+git clone https://github.com/Jeffrey-ZCY/Oracle_Syn.git
+cd Oracle_Syn
+python -m pip install numpy qiskit==2.2.3 sympy mqt.syrec==2.0.0 networkx graphviz ipython pandas matplotlib tqdm
 ```
 
-## 4. 使用说明
+本项目已在 Qiskit 2.2.3、MQT SyReC 2.0.0 环境下完成小规模运行检查。
 
-### 第一步：生成测试数据集
+ESOP 使用根目录的 `easy/`，只需编译到一个 `build/` 目录：
 
-在运行评测流水线之前，首先需要使用 `generate_data.py` 生成目标规模（$n$ 变量）的真值表文件，并获取 ESOP 基准的极限优化答案：
-
-Bash
-
-```
-python generate_data.py
+```powershell
+cmake -S code -B build
+cmake --build build --config Release --target ESOP
 ```
 
-> 运行结束后，对应维度的数据集将自动保存至 `data/` 目录中。
+程序会自动查找 `build/ESOP.exe` 或 `build/Release/ESOP.exe` 等常见构建位置。
 
-### 第二步：启动基准评测
 
-运行主程序 `benchmark_runner.py` 对各综合方案进行自动化评测对比：
 
-Bash
+## 运行实验
 
+通过 `code/benchmark_runner.py` 选择实验参数。首次运行可以先测试 n=2 的全部 16 个函数：
+
+```powershell
+python code/benchmark_runner.py --n 2 --limit 16 --output-dir experiments/check
 ```
-python benchmark_runner.py
+
+结果保存在 `experiments/check/benchmark_n2.csv`。使用四个进程运行多个变量规模：
+
+```powershell
+python code/benchmark_runner.py --n 5 6 7 --limit 20000 --workers 4 --output-dir experiments/reproduce
 ```
 
-**评测参数调整建议（请在 `benchmark_runner.py` 中修改）：**
+开启变量顺序优化：
 
-- `USE_LOOKUP_TABLE`: 保持 `True` 以开启精确查表计价模式。
-- `optimize_order`: 变量排列寻优开关。当 $n \le 5$ 时建议设为 `True` 以获取 TDD 的最优结构；当 $n > 5$ 时，因耗时呈阶乘级增长，强烈建议设为 `False`，使用默认变量顺序以保证测试可顺利完成。
+```powershell
+python code/benchmark_runner.py --n 3 4 --limit 256 --workers 4 --optimize-order --sampling first --output-dir experiments/order
+```
 
-## 5. 实验结果说明
+普通实验输出 `benchmark_n数字.csv`，变量顺序优化输出 `benchmark_opt_n数字.csv`。优化时会枚举 n! 种排列，按 T-count 选择结果。
 
-程序运行完毕后，会在 `experiments/` 目录下输出如 `benchmark_n3.csv` 的结果报告，核心指标说明如下：
+| 参数 | 用法 |
+|---|---|
+| `--n 5 6 7` | 分别运行指定的变量规模 |
+| `--limit 20000` | 每个规模最多保留 20,000 个函数的结果 |
+| `--workers 4` | 使用四个进程；默认 1，即单进程 |
+| `--optimize-order` | 枚举变量顺序 |
+| `--sampling first` | 按文件顺序取样；默认随机取样，seed 为 42 |
+| `--seed 42` | 设置选样随机种子 |
+| `--skip-qiskit` / `--skip-mqt` | 跳过对应方法 |
+| `--output-dir` | 指定结果目录；默认 `experiments/` |
+| `--resume` | 跳过 CSV 中已有的函数，继续运行 |
 
-- `truth_table`: 测试函数的整型 ID（十进制表示）。
-- `*_t`: 非 Clifford 门（T 门）消耗数量，是衡量容错开销的最重要指标。
-- `*_cx`: CNOT 双比特门数量。
-- `*_d`: 量子电路物理深度（基于统一的 `basis_gates` 编译后得出）。
-- `*_time`: 算法生成逻辑电路的经典计算耗时（单位：秒）。
+续跑时使用相同的实验参数，加上 `--resume` 即可。已有 CSV 不会被直接覆盖。其他参数可通过 `python code/benchmark_runner.py --help` 查看。
 
+CSV 包含 17 列：`truth_table` 是函数编号，其余为四种方法各自的 `_t`、`_cx`、`_d`、`_time`。T/CX 默认按 MCX 代价表计算，深度由 Qiskit 编译获得，时间单位为秒。LimTDD 优化模式记录所选排列的构图、综合和评估耗时。跳过或未返回的指标记为 -1；发生运行异常时另写 `errors.log`。
+
+仓库中的真值表可以直接使用，无需先执行 `generate_data.py`。
+
+
+
+## 汇总结果和图片
+
+对上面的 n=2 实验生成汇总表和图片：
+
+```powershell
+python code/cal.py --mode normal --input-dir experiments/check --output-dir results/check
+python code/draw.py --mode normal --input-dir experiments/check --output-dir Fig/check
+```
+
+表格写入 `results/check/`，图片写入 `Fig/check/n2/`。处理变量顺序优化结果时，把 `--mode normal` 改为 `--mode opt`，并指定对应的输入目录。
+
+已经完成的汇总表在 `results/`，`opt_` 前缀表示变量顺序优化。图片在 `Fig/n2/` 到 `Fig/n13/`、`Fig/opt_n3/` 到 `Fig/opt_n7/`。例如 `esop_t_n5.png` 表示 n=5 时相对 ESOP 的 T 门减少量分布，`cx` 表示 CX 门。
+
+`cal.py` 保留现有统计方式：n=4 超过 20,000 条时固定随机抽样，其余规模最多取前 20,000 条；均值忽略 -1，比较百分比将 -1 按正无穷处理。
+
+下面是 n=5 时相对 ESOP 的 T 门减少量分布示例，其余比较图见 [Fig/](Fig/)：
+
+![n=5 时 LimTDD 相对 ESOP 的 T 门减少量分布](Fig/n5/esop_t_n5.png)
+
+## 第三方依赖
+
+ESOP 部分使用仓库内的 [easy](easy/) 库，其许可证保留在 [easy/LICENSE](easy/LICENSE)。Python 部分使用 Qiskit 和 MQT SyReC 等工具，相关接口位于 `code/*_comparator.py`。
